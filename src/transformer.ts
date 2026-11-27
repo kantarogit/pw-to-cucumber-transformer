@@ -1,9 +1,22 @@
 #!/usr/bin/env node
 
 import * as fs from 'fs';
+import * as path from 'path';
 import { CucumberTest } from './models/cucumberTest';
 import { CucumberTestDetails } from './models/cucumberTestDetails';
-import * as path from 'path';
+
+type PlaywrightStep = {
+	title: string;
+	keyword?: string;
+	duration: number;
+	error?: unknown;
+};
+
+type PlaywrightResult = {
+	status: string;
+	retry?: number;
+	steps?: Array<PlaywrightStep>;
+};
 
 export function transformReport() {
 	//read the report.json file
@@ -28,15 +41,26 @@ export function transformReport() {
 				steps: [],
 			};
 
-			for (const tag of spec.tests[0].annotations) {
+			for (const tag of spec.tests[0].annotations ?? []) {
 				cucumberTestDetails.tags?.push({
 					//concatenate ths symbol @
 					name: '@' + tag.description,
 				});
 			}
 
-			if(spec.tests[0].results[0].status !== 'skipped') {
-			for (const step of spec.tests[0].results[0].steps) {
+			// A retried test has one entry per attempt in `results`, in chronological
+			// order, each carrying its `retry` index. The last attempt is the effective
+			// outcome: if the initial run failed but a retry passed, the passing retry
+			// overrides the earlier failure.
+			const results: Array<PlaywrightResult> = spec.tests[0].results ?? [];
+			const result = results.reduce<PlaywrightResult | undefined>(
+				(latest, current) =>
+					latest === undefined || (current.retry ?? 0) >= (latest.retry ?? 0) ? current : latest,
+				undefined
+			);
+
+			if (result && result.status !== 'skipped' && Array.isArray(result.steps) && result.steps.length > 0) {
+			for (const step of result.steps) {
 				if (step.title.startsWith('GIVEN')) {
 					step.keyword = 'Given';
 					step.title = step.title.replace('GIVEN ', '');
@@ -57,7 +81,7 @@ export function transformReport() {
 				let stepStatus = step.error ? 'failed' : 'passed';
 
 				cucumberTestDetails.steps?.push({
-					keyword: step.keyword,
+					keyword: step.keyword ?? '',
 					name: step.title,
 					result: {
 						status: stepStatus,
